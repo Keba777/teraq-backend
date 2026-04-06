@@ -80,4 +80,3 @@ The API will be available at `http://localhost:7000`.
 *   Generic Repository pattern preventing direct DB exposure to business logic.
 
 ---
-Built with ❤️ by the terraQ Team.
