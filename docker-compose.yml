@@ -1,0 +1,39 @@
+version: "3.8"
+
+services:
+  # Rust backend service
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "7000:7000"
+    environment:
+      - DATABASE_URL=postgres://teraq_user:teraq_pass@db:5432/teraq_db
+      - JWT_SECRET=super-secret-kinetic-key-2026
+      - HOST=0.0.0.0
+      - PORT=7000
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # PostgreSQL database service
+  db:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      - POSTGRES_USER=teraq_user
+      - POSTGRES_PASSWORD=teraq_pass
+      - POSTGRES_DB=teraq_db
+    ports:
+      - "5437:5432" # Mapping to 5437 as required by .env.example
+    volumes:
+      - teraq_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teraq_user -d teraq_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  teraq_db_data:

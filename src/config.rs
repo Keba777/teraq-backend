@@ -18,7 +18,7 @@ impl AppConfig {
             jwt_secret: env::var("JWT_SECRET").expect("JWT_SECRET must be set"),
             host: env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string()),
             port: env::var("PORT")
-                .unwrap_or_else(|_| "8080".to_string())
+                .unwrap_or_else(|_| "7000".to_string())
                 .parse()
                 .expect("PORT must be a number"),
         }

@@ -4,11 +4,12 @@ use argon2::{
 };
 use chrono::{Duration, Utc};
 use jsonwebtoken::{encode, EncodingKey, Header};
-use sea_orm::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use std::sync::Arc;
 
-use crate::entity::user;
+use crate::domain::entities::User;
+use crate::domain::repositories::UserRepository;
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -18,10 +19,16 @@ pub struct Claims {
     pub role: String,
 }
 
-pub struct AuthService;
+pub struct AuthService<R: UserRepository> {
+    repo: Arc<R>,
+}
 
-impl AuthService {
-    pub fn hash_password(password: &str) -> AppResult<String> {
+impl<R: UserRepository> AuthService<R> {
+    pub fn new(repo: Arc<R>) -> Self {
+        Self { repo }
+    }
+
+    pub fn hash_password(&self, password: &str) -> AppResult<String> {
         let salt = SaltString::generate(&mut OsRng);
         let argon2 = Argon2::default();
         let password_hash = argon2
@@ -31,13 +38,13 @@ impl AuthService {
         Ok(password_hash)
     }
 
-    pub fn verify_password(password: &str, hash: &str) -> AppResult<bool> {
+    pub fn verify_password(&self, password: &str, hash: &str) -> AppResult<bool> {
         let parsed_hash = PasswordHash::new(hash).map_err(|_| AppError::InternalError)?;
         let argon2 = Argon2::default();
         Ok(argon2.verify_password(password.as_bytes(), &parsed_hash).is_ok())
     }
 
-    pub fn generate_token(user_id: Uuid, role: &str, secret: &str) -> AppResult<String> {
+    pub fn generate_token(&self, user_id: Uuid, role: &str, secret: &str) -> AppResult<String> {
         let expiration = Utc::now()
             .checked_add_signed(Duration::days(7))
             .expect("valid timestamp")
@@ -58,51 +65,48 @@ impl AuthService {
     }
 
     pub async fn register(
-        db: &DatabaseConnection,
+        &self,
         email: String,
         password: String,
         full_name: String,
-    ) -> AppResult<user::Model> {
-        let password_hash = Self::hash_password(&password)?;
+    ) -> AppResult<User> {
+        let password_hash = self.hash_password(&password)?;
+        let now = Utc::now();
         
-        let now = Utc::now().fixed_offset();
-        
-        let new_user = user::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            email: Set(email),
-            password_hash: Set(password_hash),
-            full_name: Set(full_name),
-            role: Set("owner".to_owned()),
-            created_at: Set(now),
-            updated_at: Set(now),
+        let user = User {
+            id: Uuid::new_v4(),
+            email,
+            password_hash,
+            full_name,
+            role: "owner".to_owned(),
+            created_at: now,
+            updated_at: now,
         };
 
-        new_user.insert(db).await.map_err(|e| {
+        self.repo.create(user).await.map_err(|e| {
             if e.to_string().contains("unique constraint") {
                 AppError::BadRequest("Email already exists".into())
             } else {
-                AppError::DatabaseError(e)
+                e
             }
         })
     }
 
     pub async fn login(
-        db: &DatabaseConnection,
+        &self,
         email: &str,
         password: &str,
         secret: &str,
-    ) -> AppResult<(user::Model, String)> {
-        let user = user::Entity::find()
-            .filter(user::Column::Email.eq(email))
-            .one(db)
+    ) -> AppResult<(User, String)> {
+        let user = self.repo.find_by_email(email)
             .await?
             .ok_or_else(|| AppError::Unauthorized("Invalid credentials".into()))?;
 
-        if !Self::verify_password(password, &user.password_hash)? {
+        if !self.verify_password(password, &user.password_hash)? {
             return Err(AppError::Unauthorized("Invalid credentials".into()));
         }
 
-        let token = Self::generate_token(user.id, &user.role, secret)?;
+        let token = self.generate_token(user.id, &user.role, secret)?;
 
         Ok((user, token))
     }

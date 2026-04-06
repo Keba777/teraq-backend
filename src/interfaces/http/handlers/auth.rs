@@ -5,8 +5,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::application::services::auth::AuthService;
-use crate::entity::user;
+use crate::domain::entities::User;
 use crate::error::AppResult;
 use crate::interfaces::http::AppState;
 
@@ -25,33 +24,31 @@ pub struct LoginRequest {
 
 #[derive(Serialize)]
 pub struct AuthResponse {
-    pub user: user::Model,
+    pub user: User,
     pub token: String,
 }
 
 pub async fn register(
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
     Json(payload): Json<RegisterRequest>,
 ) -> AppResult<Json<AuthResponse>> {
-    let user = AuthService::register(
-        &state.db,
+    let user = state.auth_service.register(
         payload.email,
         payload.password,
         payload.full_name,
     )
     .await?;
 
-    let token = AuthService::generate_token(user.id, &user.role, &state.config.jwt_secret)?;
+    let token = state.auth_service.generate_token(user.id, &user.role, &state.config.jwt_secret)?;
 
     Ok(Json(AuthResponse { user, token }))
 }
 
 pub async fn login(
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
     Json(payload): Json<LoginRequest>,
 ) -> AppResult<Json<AuthResponse>> {
-    let (user, token) = AuthService::login(
-        &state.db,
+    let (user, token) = state.auth_service.login(
         &payload.email,
         &payload.password,
         &state.config.jwt_secret,

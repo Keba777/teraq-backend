@@ -1,25 +1,33 @@
-use sea_orm::*;
+use crate::domain::entities::{QueueTicket, QueueSession};
+use crate::domain::repositories::{TicketRepository, QueueRepository};
+use crate::error::{AppError, AppResult};
+use crate::application::events::QueueEvent;
 use uuid::Uuid;
 use chrono::Utc;
 use tokio::sync::broadcast;
+use std::sync::Arc;
 
-use crate::entity::{queue_ticket, queue_session};
-use crate::error::{AppError, AppResult};
-use crate::application::events::QueueEvent;
+pub struct TicketService<TR: TicketRepository, QR: QueueRepository> {
+    ticket_repo: Arc<TR>,
+    queue_repo: Arc<QR>,
+}
 
-pub struct TicketService;
+impl<TR: TicketRepository, QR: QueueRepository> TicketService<TR, QR> {
+    pub fn new(
+        ticket_repo: Arc<TR>,
+        queue_repo: Arc<QR>,
+    ) -> Self {
+        Self { ticket_repo, queue_repo }
+    }
 
-impl TicketService {
     pub async fn join(
-        db: &DatabaseConnection,
+        &self,
         tx: &broadcast::Sender<QueueEvent>,
         session_id: Uuid,
         display_name: String,
         phone_number: Option<String>,
-    ) -> AppResult<queue_ticket::Model> {
-        // 1. Verify session is active and get queue_id
-        let session = queue_session::Entity::find_by_id(session_id)
-            .one(db)
+    ) -> AppResult<QueueTicket> {
+        let session = self.queue_repo.find_session_by_id(session_id)
             .await?
             .ok_or(AppError::NotFound)?;
             
@@ -27,34 +35,27 @@ impl TicketService {
             return Err(AppError::BadRequest("Session is not active".into()));
         }
 
-        // 2. Atomic increment of ticket number (Transaction)
-        let txn = db.begin().await?;
-        
-        let count = queue_ticket::Entity::find()
-            .filter(queue_ticket::Column::SessionId.eq(session_id))
-            .count(&txn)
-            .await?;
-            
-        let next_number = (count as i32) + 1;
-        let now = Utc::now().fixed_offset();
+        let last_number = self.ticket_repo.get_last_ticket_number(session_id).await?;
+        let next_number = last_number + 1;
+        let now = Utc::now();
 
-        let new_ticket = queue_ticket::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            session_id: Set(session_id),
-            display_name: Set(display_name.clone()),
-            phone_number: Set(phone_number),
-            ticket_number: Set(next_number),
-            status: Set("waiting".to_owned()),
-            joined_at: Set(now),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
+        let ticket = QueueTicket {
+            id: Uuid::new_v4(),
+            session_id,
+            display_name: display_name.clone(),
+            phone_number,
+            ticket_number: next_number,
+            status: "waiting".to_owned(),
+            joined_at: now,
+            called_at: None,
+            served_at: None,
+            skipped_at: None,
+            created_at: now,
+            updated_at: now,
         };
 
-        let result = new_ticket.insert(&txn).await.map_err(|e| e.into())?;
-        txn.commit().await?;
+        let result = self.ticket_repo.create(ticket).await?;
         
-        // 3. Broadcast Event
         let _ = tx.send(QueueEvent::TicketJoined {
             queue_id: session.queue_id,
             ticket_id: result.id,
@@ -66,34 +67,25 @@ impl TicketService {
     }
 
     pub async fn call_next(
-        db: &DatabaseConnection,
+        &self,
         tx: &broadcast::Sender<QueueEvent>,
         session_id: Uuid,
-    ) -> AppResult<queue_ticket::Model> {
-        let session = queue_session::Entity::find_by_id(session_id)
-            .one(db)
+    ) -> AppResult<QueueTicket> {
+        let session = self.queue_repo.find_session_by_id(session_id)
             .await?
             .ok_or(AppError::NotFound)?;
 
-        // Find the earliest waiting ticket
-        let next_ticket = queue_ticket::Entity::find()
-            .filter(queue_ticket::Column::SessionId.eq(session_id))
-            .filter(queue_ticket::Column::Status.eq("waiting"))
-            .order_by_asc(queue_ticket::Column::TicketNumber)
-            .one(db)
+        let mut ticket = self.ticket_repo.find_next_waiting_ticket_by_session(session_id)
             .await?
             .ok_or_else(|| AppError::BadRequest("No waiting customers".into()))?;
 
-        let mut ticket: queue_ticket::ActiveModel = next_ticket.into();
-        let now = Utc::now().fixed_offset();
+        let now = Utc::now();
+        ticket.status = "called".to_owned();
+        ticket.called_at = Some(now);
+        ticket.updated_at = now;
         
-        ticket.status = Set("called".to_owned());
-        ticket.called_at = Set(Some(now));
-        ticket.updated_at = Set(now);
-        
-        let result = ticket.update(db).await.map_err(|e| e.into())?;
+        let result = self.ticket_repo.update(ticket).await?;
 
-        // Broadcast Event
         let _ = tx.send(QueueEvent::TicketCalled {
             queue_id: session.queue_id,
             ticket_id: result.id,
@@ -104,36 +96,32 @@ impl TicketService {
     }
 
     pub async fn update_status(
-        db: &DatabaseConnection,
+        &self,
         tx: &broadcast::Sender<QueueEvent>,
         ticket_id: Uuid,
         new_status: &str,
-    ) -> AppResult<queue_ticket::Model> {
-        let ticket = queue_ticket::Entity::find_by_id(ticket_id)
-            .one(db)
+    ) -> AppResult<QueueTicket> {
+        let mut ticket = self.ticket_repo.find_by_id(ticket_id)
             .await?
             .ok_or(AppError::NotFound)?;
 
-        let session = queue_session::Entity::find_by_id(ticket.session_id)
-            .one(db)
+        let session = self.queue_repo.find_session_by_id(ticket.session_id)
             .await?
             .ok_or(AppError::NotFound)?;
 
-        let mut t_active: queue_ticket::ActiveModel = ticket.into();
-        let now = Utc::now().fixed_offset();
+        let now = Utc::now();
         
         match new_status {
-            "served" => t_active.served_at = Set(Some(now)),
-            "skipped" => t_active.skipped_at = Set(Some(now)),
+            "served" => ticket.served_at = Some(now),
+            "skipped" => ticket.skipped_at = Some(now),
             _ => {}
         }
         
-        t_active.status = Set(new_status.to_owned());
-        t_active.updated_at = Set(now);
+        ticket.status = new_status.to_owned();
+        ticket.updated_at = now;
         
-        let result = t_active.update(db).await.map_err(|e| e.into())?;
+        let result = self.ticket_repo.update(ticket).await?;
 
-        // Broadcast Event
         let _ = tx.send(QueueEvent::TicketUpdated {
             queue_id: session.queue_id,
             ticket_id: result.id,
@@ -144,21 +132,17 @@ impl TicketService {
     }
 
     pub async fn get_ticket_status(
-        db: &DatabaseConnection,
+        &self,
         ticket_id: Uuid,
-    ) -> AppResult<(queue_ticket::Model, i64)> {
-        let ticket = queue_ticket::Entity::find_by_id(ticket_id)
-            .one(db)
+    ) -> AppResult<(QueueTicket, i64)> {
+        let ticket = self.ticket_repo.find_by_id(ticket_id)
             .await?
             .ok_or(AppError::NotFound)?;
 
-        // Calculate position (how many waiting tickets are ahead of this one)
-        let ahead_count = queue_ticket::Entity::find()
-            .filter(queue_ticket::Column::SessionId.eq(ticket.session_id))
-            .filter(queue_ticket::Column::Status.eq("waiting"))
-            .filter(queue_ticket::Column::TicketNumber.lt(ticket.ticket_number))
-            .count(db)
-            .await?;
+        let active_tickets = self.ticket_repo.find_active_tickets_by_session(ticket.session_id).await?;
+        let ahead_count = active_tickets.iter()
+            .filter(|t| t.status == "waiting" && t.ticket_number < ticket.ticket_number)
+            .count() as i64;
 
         Ok((ticket, ahead_count))
     }

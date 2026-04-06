@@ -11,9 +11,9 @@ use crate::interfaces::http::AppState;
 
 pub async fn events_handler(
     Path(queue_id): Path<Uuid>,
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let mut rx = state.tx.subscribe();
+    let rx = state.tx.subscribe();
 
     let stream = stream::unfold(rx, move |mut rx| async move {
         loop {

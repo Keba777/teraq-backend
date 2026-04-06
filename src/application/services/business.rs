@@ -1,43 +1,41 @@
-use sea_orm::*;
+use crate::domain::entities::Business;
+use crate::domain::repositories::BusinessRepository;
+use crate::error::AppResult;
 use uuid::Uuid;
 use chrono::Utc;
+use std::sync::Arc;
 
-use crate::entity::business;
-use crate::error::AppResult;
+pub struct BusinessService<R: BusinessRepository> {
+    repo: Arc<R>,
+}
 
-pub struct BusinessService;
+impl<R: BusinessRepository> BusinessService<R> {
+    pub fn new(repo: Arc<R>) -> Self {
+        Self { repo }
+    }
 
-impl BusinessService {
     pub async fn create(
-        db: &DatabaseConnection,
+        &self,
         owner_id: Uuid,
         name: String,
         slug: String,
         timezone: String,
-    ) -> AppResult<business::Model> {
-        let now = Utc::now().fixed_offset();
-        
-        let new_business = business::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            owner_user_id: Set(owner_id),
-            name: Set(name),
-            slug: Set(slug),
-            timezone: Set(timezone),
-            created_at: Set(now),
-            updated_at: Set(now),
+    ) -> AppResult<Business> {
+        let now = Utc::now();
+        let business = Business {
+            id: Uuid::new_v4(),
+            owner_user_id: owner_id,
+            name,
+            slug,
+            timezone,
+            created_at: now,
+            updated_at: now,
         };
 
-        new_business.insert(db).await.map_err(|e| e.into())
+        self.repo.create(business).await
     }
 
-    pub async fn get_by_owner(
-        db: &DatabaseConnection,
-        owner_id: Uuid,
-    ) -> AppResult<Vec<business::Model>> {
-        business::Entity::find()
-            .filter(business::Column::OwnerUserId.eq(owner_id))
-            .all(db)
-            .await
-            .map_err(|e| e.into())
+    pub async fn get_by_owner(&self, owner_id: Uuid) -> AppResult<Vec<Business>> {
+        self.repo.find_by_owner(owner_id).await
     }
 }

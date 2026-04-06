@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: teraq-backend
+    env: rust
+    buildCommand: cargo build --release
+    startCommand: ./target/release/backend
+    envVars:
+      - key: DATABASE_URL
+        placeholder: "postgres://user:pass@host:5437/dbname"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PORT
+        value: 7000
+      - key: HOST
+        value: 0.0.0.0
+      - key: RUST_LOG
+        value: backend=debug,tower_http=debug
+    healthCheckPath: /health

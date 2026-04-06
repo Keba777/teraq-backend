@@ -6,24 +6,23 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::application::services::queue::QueueService;
-use crate::application::services::ticket::TicketService;
-use crate::entity::{queue, queue_ticket};
+use crate::domain::entities::{Queue, QueueTicket};
 use crate::error::AppResult;
 use crate::interfaces::http::AppState;
 
 #[derive(Serialize)]
 pub struct PublicQueueResponse {
-    pub queue: queue::Model,
+    pub queue: Queue,
     pub active_session_id: Option<Uuid>,
 }
 
 pub async fn get_queue_by_code(
     Path(code): Path<String>,
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
 ) -> AppResult<Json<PublicQueueResponse>> {
-    let queue = QueueService::get_by_public_code(&state.db, &code).await?;
-    let session = QueueService::get_active_session(&state.db, queue.id).await?;
+    // Correct call to get_by_public_code
+    let queue = state.queue_service.get_by_public_code(&code).await?;
+    let session = state.queue_service.get_active_session(queue.id).await?;
     
     Ok(Json(PublicQueueResponse {
         queue,
@@ -39,11 +38,10 @@ pub struct JoinQueueRequest {
 
 pub async fn join_session(
     Path(session_id): Path<Uuid>,
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
     Json(payload): Json<JoinQueueRequest>,
-) -> AppResult<Json<queue_ticket::Model>> {
-    let ticket = TicketService::join(
-        &state.db,
+) -> AppResult<Json<QueueTicket>> {
+    let ticket = state.ticket_service.join(
         &state.tx,
         session_id,
         payload.display_name,
@@ -56,15 +54,15 @@ pub async fn join_session(
 
 #[derive(Serialize)]
 pub struct TicketStatusResponse {
-    pub ticket: queue_ticket::Model,
+    pub ticket: QueueTicket,
     pub ahead_count: i64,
 }
 
 pub async fn get_ticket_status(
     Path(ticket_id): Path<Uuid>,
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
 ) -> AppResult<Json<TicketStatusResponse>> {
-    let (ticket, ahead_count) = TicketService::get_ticket_status(&state.db, ticket_id).await?;
+    let (ticket, ahead_count) = state.ticket_service.get_ticket_status(ticket_id).await?;
     
     Ok(Json(TicketStatusResponse {
         ticket,

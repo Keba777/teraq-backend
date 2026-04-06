@@ -5,8 +5,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::application::services::business::BusinessService;
-use crate::entity::business;
+use crate::domain::entities::Business;
 use crate::error::AppResult;
 use crate::interfaces::http::AppState;
 use crate::interfaces::http::middleware::auth::AuthenticatedUser;
@@ -19,12 +18,11 @@ pub struct CreateBusinessRequest {
 }
 
 pub async fn create(
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
     AuthenticatedUser(claims): AuthenticatedUser,
     Json(payload): Json<CreateBusinessRequest>,
-) -> AppResult<Json<business::Model>> {
-    let business = BusinessService::create(
-        &state.db,
+) -> AppResult<Json<Business>> {
+    let business = state.business_service.create(
         claims.sub,
         payload.name,
         payload.slug,
@@ -36,9 +34,9 @@ pub async fn create(
 }
 
 pub async fn list(
-    State(state): State<Arc<AppState>>,
+    State(state): State<AppState>,
     AuthenticatedUser(claims): AuthenticatedUser,
-) -> AppResult<Json<Vec<business::Model>>> {
-    let businesses = BusinessService::get_by_owner(&state.db, claims.sub).await?;
+) -> AppResult<Json<Vec<Business>>> {
+    let businesses = state.business_service.get_by_owner(claims.sub).await?;
     Ok(Json(businesses))
 }

@@ -1,5 +1,5 @@
 use axum::{
-    extract::{FromRequestParts, State},
+    extract::{FromRequestParts, State, FromRef},
     http::request::Parts,
 };
 use jsonwebtoken::{decode, DecodingKey, Validation};
@@ -9,23 +9,22 @@ use crate::application::services::auth::Claims;
 use crate::error::AppError;
 use crate::interfaces::http::AppState;
 
+// No #[async_trait] here because Axum 0.8 / Rust 2024 supports native async fn in traits,
+// and using async-trait here can cause lifetime mismatch errors with RPITIT.
+
 pub struct AuthenticatedUser(pub Claims);
 
-#[axum::async_trait]
 impl<S> FromRequestParts<S> for AuthenticatedUser
 where
-    Arc<AppState>: FromRequestParts<S>,
+    AppState: FromRef<S>,
     S: Send + Sync,
 {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        // 1. Get the AppState
-        let state = Arc::from_request_parts(parts, state)
-            .await
-            .map_err(|_| AppError::InternalError)?;
+        // Extract AppState from S
+        let state = AppState::from_ref(state);
 
-        // 2. Extract Authorization header
         let auth_header = parts
             .headers
             .get(axum::http::header::AUTHORIZATION)
@@ -38,7 +37,6 @@ where
 
         let token = &auth_header[7..];
 
-        // 3. Decode Token
         let token_data = decode::<Claims>(
             token,
             &DecodingKey::from_secret(state.config.jwt_secret.as_ref()),
