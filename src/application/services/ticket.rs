@@ -1,20 +1,23 @@
 use sea_orm::*;
 use uuid::Uuid;
 use chrono::Utc;
+use tokio::sync::broadcast;
 
 use crate::entity::{queue_ticket, queue_session};
 use crate::error::{AppError, AppResult};
+use crate::application::events::QueueEvent;
 
 pub struct TicketService;
 
 impl TicketService {
     pub async fn join(
         db: &DatabaseConnection,
+        tx: &broadcast::Sender<QueueEvent>,
         session_id: Uuid,
         display_name: String,
         phone_number: Option<String>,
     ) -> AppResult<queue_ticket::Model> {
-        // 1. Verify session is active
+        // 1. Verify session is active and get queue_id
         let session = queue_session::Entity::find_by_id(session_id)
             .one(db)
             .await?
@@ -38,7 +41,7 @@ impl TicketService {
         let new_ticket = queue_ticket::ActiveModel {
             id: Set(Uuid::new_v4()),
             session_id: Set(session_id),
-            display_name: Set(display_name),
+            display_name: Set(display_name.clone()),
             phone_number: Set(phone_number),
             ticket_number: Set(next_number),
             status: Set("waiting".to_owned()),
@@ -51,13 +54,27 @@ impl TicketService {
         let result = new_ticket.insert(&txn).await.map_err(|e| e.into())?;
         txn.commit().await?;
         
+        // 3. Broadcast Event
+        let _ = tx.send(QueueEvent::TicketJoined {
+            queue_id: session.queue_id,
+            ticket_id: result.id,
+            number: result.ticket_number,
+            name: display_name,
+        });
+        
         Ok(result)
     }
 
     pub async fn call_next(
         db: &DatabaseConnection,
+        tx: &broadcast::Sender<QueueEvent>,
         session_id: Uuid,
     ) -> AppResult<queue_ticket::Model> {
+        let session = queue_session::Entity::find_by_id(session_id)
+            .one(db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+
         // Find the earliest waiting ticket
         let next_ticket = queue_ticket::Entity::find()
             .filter(queue_ticket::Column::SessionId.eq(session_id))
@@ -74,11 +91,21 @@ impl TicketService {
         ticket.called_at = Set(Some(now));
         ticket.updated_at = Set(now);
         
-        ticket.update(db).await.map_err(|e| e.into())
+        let result = ticket.update(db).await.map_err(|e| e.into())?;
+
+        // Broadcast Event
+        let _ = tx.send(QueueEvent::TicketCalled {
+            queue_id: session.queue_id,
+            ticket_id: result.id,
+            number: result.ticket_number,
+        });
+
+        Ok(result)
     }
 
     pub async fn update_status(
         db: &DatabaseConnection,
+        tx: &broadcast::Sender<QueueEvent>,
         ticket_id: Uuid,
         new_status: &str,
     ) -> AppResult<queue_ticket::Model> {
@@ -87,19 +114,33 @@ impl TicketService {
             .await?
             .ok_or(AppError::NotFound)?;
 
-        let mut ticket: queue_ticket::ActiveModel = ticket.into();
+        let session = queue_session::Entity::find_by_id(ticket.session_id)
+            .one(db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+
+        let mut t_active: queue_ticket::ActiveModel = ticket.into();
         let now = Utc::now().fixed_offset();
         
         match new_status {
-            "served" => ticket.served_at = Set(Some(now)),
-            "skipped" => ticket.skipped_at = Set(Some(now)),
+            "served" => t_active.served_at = Set(Some(now)),
+            "skipped" => t_active.skipped_at = Set(Some(now)),
             _ => {}
         }
         
-        ticket.status = Set(new_status.to_owned());
-        ticket.updated_at = Set(now);
+        t_active.status = Set(new_status.to_owned());
+        t_active.updated_at = Set(now);
         
-        ticket.update(db).await.map_err(|e| e.into())
+        let result = t_active.update(db).await.map_err(|e| e.into())?;
+
+        // Broadcast Event
+        let _ = tx.send(QueueEvent::TicketUpdated {
+            queue_id: session.queue_id,
+            ticket_id: result.id,
+            status: result.status.clone(),
+        });
+
+        Ok(result)
     }
 
     pub async fn get_ticket_status(

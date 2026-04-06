@@ -24,9 +24,11 @@ async fn main() {
     tracing::info!("Database connected and migrations applied.");
 
     // 4. Build Shared AppState and Router
+    let (tx, _) = tokio::sync::broadcast::channel(1024);
     let state = Arc::new(AppState {
         db,
         config: config.clone(),
+        tx,
     });
 
     let app = create_router(state);

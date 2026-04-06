@@ -71,7 +71,7 @@ pub async fn start_session(
     }
 
     // 2. Start session
-    let session = QueueService::start_session(&state.db, queue_id, claims.sub).await?;
+    let session = QueueService::start_session(&state.db, &state.tx, queue_id, claims.sub).await?;
     Ok(Json(session))
 }
 
@@ -86,7 +86,7 @@ pub async fn call_next(
         .ok_or_else(|| AppError::BadRequest("No active session".into()))?;
 
     // 2. Call next customer
-    let ticket = TicketService::call_next(&state.db, session.id).await?;
+    let ticket = TicketService::call_next(&state.db, &state.tx, session.id).await?;
     Ok(Json(ticket))
 }
 
@@ -102,6 +102,6 @@ pub async fn update_ticket_status(
     Json(payload): Json<UpdateTicketStatusRequest>,
 ) -> AppResult<Json<queue_ticket::Model>> {
     // Note: In production we'd verify ticket -> session -> queue ownership here
-    let ticket = TicketService::update_status(&state.db, ticket_id, &payload.status).await?;
+    let ticket = TicketService::update_status(&state.db, &state.tx, ticket_id, &payload.status).await?;
     Ok(Json(ticket))
 }

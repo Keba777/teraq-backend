@@ -2,9 +2,11 @@ use sea_orm::*;
 use uuid::Uuid;
 use chrono::Utc;
 use rand::{distributions::Alphanumeric, Rng};
+use tokio::sync::broadcast;
 
 use crate::entity::{queue, queue_session};
 use crate::error::{AppError, AppResult};
+use crate::application::events::QueueEvent;
 
 pub struct QueueService;
 
@@ -59,6 +61,7 @@ impl QueueService {
 
     pub async fn start_session(
         db: &DatabaseConnection,
+        tx: &broadcast::Sender<QueueEvent>,
         queue_id: Uuid,
         user_id: Uuid,
     ) -> AppResult<queue_session::Model> {
@@ -80,7 +83,15 @@ impl QueueService {
             ..Default::default()
         };
 
-        session.insert(db).await.map_err(|e| e.into())
+        let result = session.insert(db).await.map_err(|e| e.into())?;
+
+        // 3. Broadcast Event
+        let _ = tx.send(QueueEvent::SessionStarted {
+            queue_id,
+            session_id: result.id,
+        });
+
+        Ok(result)
     }
 
     pub async fn get_active_session(

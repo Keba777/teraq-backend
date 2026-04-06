@@ -44,6 +44,7 @@ pub async fn join_session(
 ) -> AppResult<Json<queue_ticket::Model>> {
     let ticket = TicketService::join(
         &state.db,
+        &state.tx,
         session_id,
         payload.display_name,
         payload.phone_number,

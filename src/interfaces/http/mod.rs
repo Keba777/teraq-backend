@@ -1,4 +1,19 @@
+pub mod handlers;
+pub mod middleware;
+
 use axum::{routing::{get, post, patch}, Router};
+use sea_orm::DatabaseConnection;
+use std::sync::Arc;
+use tokio::sync::broadcast;
+use crate::config::AppConfig;
+use crate::application::events::QueueEvent;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: DatabaseConnection,
+    pub config: AppConfig,
+    pub tx: broadcast::Sender<QueueEvent>,
+}
 
 pub fn create_router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -37,5 +52,6 @@ fn public_routes(state: Arc<AppState>) -> Router {
         .route("/queues/:code", get(handlers::public::get_queue_by_code))
         .route("/sessions/:session_id/join", post(handlers::public::join_session))
         .route("/tickets/:ticket_id/status", get(handlers::public::get_ticket_status))
+        .route("/queues/:id/events", get(handlers::events::events_handler))
         .with_state(state)
 }
