@@ -1,5 +1,5 @@
 # Stage 1: Build the backend binary
-FROM rust:1.80-slim-bullseye AS builder
+FROM rust:1.94-slim-bookworm AS builder
 
 WORKDIR /app
 
@@ -23,14 +23,14 @@ RUN touch src/main.rs
 RUN cargo build --release
 
 # Stage 2: Create a minimal runtime image
-FROM debian:bullseye-slim
+FROM debian:bookworm-slim
 
 WORKDIR /app
 
 # Install runtime dependencies (SSL)
 RUN apt-get update && apt-get install -y \
     ca-certificates \
-    libssl1.1 \
+    libssl3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the binary from the builder stage

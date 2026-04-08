@@ -1,7 +1,12 @@
 pub mod handlers;
 pub mod middleware;
 
-use axum::{routing::{get, post, patch}, Router};
+use axum::{
+    routing::{get, post, patch}, 
+    Router,
+    http::{header, Method}
+};
+use tower_http::cors::{Any, CorsLayer};
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -33,12 +38,18 @@ pub struct AppState {
 // We don't need to manually implement FromRef if we use AppState directly as the state.
 
 pub fn create_router(state: AppState) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
     Router::new()
         .route("/health", get(|| async { "Kinetic Terminal: Active" }))
         .nest("/auth", auth_routes(state.clone()))
         .nest("/businesses", business_routes(state.clone()))
         .nest("/queues", queue_routes(state.clone()))
         .nest("/public", public_routes(state.clone()))
+        .layer(cors)
 }
 
 fn auth_routes(state: AppState) -> Router {
@@ -57,18 +68,18 @@ fn business_routes(state: AppState) -> Router {
 fn queue_routes(state: AppState) -> Router {
     Router::new()
         .route("/", post(handlers::queue::create))
-        .route("/business/:business_id", get(handlers::queue::list_by_business))
-        .route("/:id/start", post(handlers::queue::start_session))
-        .route("/:id/next", patch(handlers::queue::call_next))
-        .route("/:id/tickets/:ticket_id", patch(handlers::queue::update_ticket_status))
+        .route("/business/{business_id}", get(handlers::queue::list_by_business))
+        .route("/{id}/start", post(handlers::queue::start_session))
+        .route("/{id}/next", patch(handlers::queue::call_next))
+        .route("/{id}/tickets/{ticket_id}", patch(handlers::queue::update_ticket_status))
         .with_state(state)
 }
 
 fn public_routes(state: AppState) -> Router {
     Router::new()
-        .route("/queues/:code", get(handlers::public::get_queue_by_code))
-        .route("/sessions/:session_id/join", post(handlers::public::join_session))
-        .route("/tickets/:ticket_id/status", get(handlers::public::get_ticket_status))
-        .route("/queues/:id/events", get(handlers::events::events_handler))
+        .route("/queues/{code}", get(handlers::public::get_queue_by_code))
+        .route("/sessions/{session_id}/join", post(handlers::public::join_session))
+        .route("/tickets/{ticket_id}/status", get(handlers::public::get_ticket_status))
+        .route("/queues/{id}/events", get(handlers::events::events_handler))
         .with_state(state)
 }

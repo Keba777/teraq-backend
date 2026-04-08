@@ -1,10 +1,10 @@
-# ቴራQ (terraQ) Backend
+# ተራQ (terraQ) Backend
 
 A high-performance, robust Queue Management System backend built with **Rust**, following **Pure Clean Architecture** principles.
 
 ## 🚀 Overview
 
-**ቴራQ** (terraQ) is designed to handle high-concurrency queue operations with real-time updates. The backend is structured to be highly maintainable, testable, and decoupled from external frameworks and databases.
+**ተራQ** (terraQ) is designed to handle high-concurrency queue operations with real-time updates. The backend is structured to be highly maintainable, testable, and decoupled from external frameworks and databases.
 
 ## 🏗️ Architecture: Pure Clean Architecture
 
